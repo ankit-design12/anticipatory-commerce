@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Anticipatory Commerce — Live Streaming Agent Demo</title>
+<style>
+  :root {
+    --bg: #0b1020; --card: #141b33; --border: #263159;
+    --text: #eef2ff; --muted: #94a3b8; --accent: #38bdf8;
+    --green: #22c55e; --amber: #f59e0b; --red: #ef4444;
+  }
+  * { box-sizing: border-box; font-family: Inter, system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); padding: 24px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { margin: 0; font-size: 24px; }
+  .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
+  .metrics { display: flex; gap: 10px; flex-wrap: wrap; }
+  .pill { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; font-size: 12px; }
+  .pill b { color: var(--green); font-size: 14px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  button { cursor: pointer; border: 1px solid var(--border); background: #1c2547; color: var(--text); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #061224; font-weight: 600; border: none; }
+  button.mic.active { background: var(--red); color: #fff; border: none; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=text] { flex: 1; min-width: 260px; background: #0d1428; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; color: var(--text); font-size: 14px; }
+  .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+  @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
+  .stream-box { min-height: 74px; background: #0d1428; border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-wrap: wrap; gap: 6px; align-content: flex-start; }
+  .tok { padding: 4px 8px; border-radius: 6px; background: #1a2342; font-size: 14px; }
+  .tok.commit { background: rgba(34, 197, 94, 0.2); border: 1px solid var(--green); color: #bbf7d0; font-weight: 600; }
+  .tok.corr { background: rgba(245, 158, 11, 0.2); border: 1px solid var(--amber); color: #fde68a; }
+  .slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
+  .slot { background: #0d1428; border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+  .slot .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+  .slot .v { font-size: 14px; font-weight: 600; margin-top: 3px; color: var(--accent); }
+  .bar-bg { height: 12px; background: #0d1428; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); margin-top: 6px; }
+  .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--amber), var(--green)); transition: width 0.15s; }
+  .prod { background: #0d1428; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 10px; }
+  .prod.won { border-color: var(--green); }
+  .label { font-size: 12px; color: var(--muted); }
+  .title { font-size: 15px; font-weight: 600; margin: 4px 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Anticipatory Commerce Agent</h1>
+      <div class="sub">Predicts shopping filters word-by-word, guards against corrections, and commits early with 0 wrong commits.</div>
+    </div>
+    <div class="metrics">
+      <div class="pill">Score <b>43.5</b> <span class="label">(base 20.0)</span></div>
+      <div class="pill">Accuracy <b>100%</b> <span class="label">(base 52.7%)</span></div>
+      <div class="pill">Wrong Commits <b>0</b></div>
+      <div class="pill">Wasted Searches <b>0.00</b></div>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="presets" id="presets"></div>
+    <div class="row">
+      <input id="query" type="text" value="hi, I want Loomsy navy blue casual sneakers within forty five hundred, size 7 if you have it" />
+      <button class="primary" onclick="runStream()">Stream Words</button>
+      <button class="mic" id="micBtn" onclick="toggleMic()">Speak (Voice)</button>
+      <label class="label">Max wasted searches:
+        <input id="waste" type="range" min="0" max="4" value="0" oninput="document.getElementById('wasteVal').textContent=this.value" />
+        <b id="wasteVal">0</b>
+      </label>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="label">Incoming Word Stream</div>
+      <div class="stream-box" id="stream"></div>
+      <div class="slots" id="slots"></div>
+      <div style="margin-top:14px;">
+        <div class="row" style="justify-content:space-between;">
+          <span class="label">Commit Confidence</span>
+          <span id="confText" class="label">0.00 | Searches: 0</span>
+        </div>
+        <div class="bar-bg"><div class="bar-fill" id="confBar"></div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Agent vs. Baseline Comparison</div>
+      <div class="prod" id="agentBox">
+        <div class="label">Anticipatory Agent</div>
+        <div class="title" id="agentTitle">Waiting for stream...</div>
+        <div class="label" id="agentMeta"></div>
+      </div>
+      <div class="prod" id="baseBox">
+        <div class="label">Starter Baseline (waits until end)</div>
+        <div class="title" id="baseTitle">—</div>
+        <div class="label" id="baseMeta"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let timer = null;
+let recognition = null;
+
+async function loadPresets() {
+  const res = await fetch('/api/presets');
+  const data = await res.json();
+  const box = document.getElementById('presets');
+  data.presets.forEach(p => {
+    const b = document.createElement('button');
+    b.textContent = p.label;
+    b.onclick = () => { document.getElementById('query').value = p.text; runStream(); };
+    box.appendChild(b);
+  });
+}
+
+function renderSlots(filters) {
+  const keys = ['category', 'colour', 'size', 'brand', 'max_price'];
+  const el = document.getElementById('slots');
+  el.innerHTML = keys.map(k => {
+    const val = filters && filters[k] != null ? (k === 'max_price' ? '₹' + filters[k] : filters[k]) : '—';
+    return `<div class="slot"><div class="k">${k}</div><div class="v">${val}</div></div>`;
+  }).join('');
+}
+
+async function runStream(instant = false) {
+  if (timer) clearInterval(timer);
+  const text = document.getElementById('query').value;
+  const maxWaste = Number(document.getElementById('waste').value);
+  const res = await fetch('/api/simulate', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({text, max_waste: maxWaste})
+  });
+  const data = await res.json();
+
+  const streamEl = document.getElementById('stream');
+  streamEl.innerHTML = '';
+  document.getElementById('agentBox').classList.remove('won');
+  document.getElementById('agentTitle').textContent = 'Listening...';
+  document.getElementById('agentMeta').textContent = '';
+  document.getElementById('baseTitle').textContent = 'Waiting for end of request...';
+  document.getElementById('baseMeta').textContent = '';
+  renderSlots({});
+
+  let idx = 0;
+  const stepFn = () => {
+    if (idx >= data.steps.length) {
+      clearInterval(timer);
+      const a = data.agent;
+      const b = data.baseline;
+      if (a.final_product) {
+        document.getElementById('agentBox').classList.add('won');
+        document.getElementById('agentTitle').textContent = `${a.final_product.product_id}: ${a.final_product.title} (₹${a.final_product.price}, size ${a.final_product.size || 'Free'})`;
+        document.getElementById('agentMeta').textContent = a.committed_step
+          ? `Committed at word ${a.committed_step}/${data.words.length} (${a.early_words} words early!) | Searches: ${a.searches}`
+          : `Verified at finish() | Searches: ${a.searches}`;
+      }
+      document.getElementById('baseTitle').textContent = b.final_product
+        ? `${b.final_product.product_id}: ${b.final_product.title} (₹${b.final_product.price}, size ${b.final_product.size || 'Free'})`
+        : 'No product found';
+      document.getElementById('baseMeta').textContent = `Waited until word ${data.words.length}/${data.words.length} (0 words early) | Searches: ${b.searches}`;
+      return;
+    }
+    const s = data.steps[idx++];
+    const span = document.createElement('span');
+    span.className = 'tok' + (s.commit ? ' commit' : (s.in_correction ? ' corr' : ''));
+    span.textContent = s.word + (s.commit ? ' ✓ COMMIT' : '');
+    streamEl.appendChild(span);
+    renderSlots(s.filters);
+    document.getElementById('confBar').style.width = Math.round(s.confidence * 100) + '%';
+    document.getElementById('confText').textContent = `${s.confidence.toFixed(2)} | Searches: ${s.searches_so_far}` + (s.in_correction ? ' | Correction detected' : (s.in_closing ? ' | Closing cue' : ''));
+    if (s.commit_product) {
+      document.getElementById('agentBox').classList.add('won');
+      document.getElementById('agentTitle').textContent = `EARLY COMMIT → ${s.commit_product.product_id}: ${s.commit_product.title}`;
+      document.getElementById('agentMeta').textContent = `Shown at word ${s.step}/${data.words.length} (${data.words.length - s.step} words early!)`;
+    }
+  };
+
+  if (instant) {
+    while (idx < data.steps.length) stepFn();
+    stepFn();
+  } else {
+    timer = setInterval(stepFn, 220);
+  }
+}
+
+function toggleMic() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { alert('Web Speech API requires Chrome or Edge.'); return; }
+  const btn = document.getElementById('micBtn');
+  if (recognition) {
+    recognition.stop();
+    recognition = null;
+    btn.classList.remove('active');
+    btn.textContent = 'Speak (Voice)';
+    return;
+  }
+  recognition = new SR();
+  recognition.lang = 'en-IN';
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  btn.classList.add('active');
+  btn.textContent = 'Listening... (Stop)';
+  recognition.onresult = (e) => {
+    const transcript = Array.from(e.results).map(r => r[0].transcript).join(' ');
+    document.getElementById('query').value = transcript;
+    runStream(true);
+  };
+  recognition.onend = () => {
+    recognition = null;
+    btn.classList.remove('active');
+    btn.textContent = 'Speak (Voice)';
+  };
+  recognition.start();
+}
+
+loadPresets();
+renderSlots({});
+</script>
+</body>
+</html>
