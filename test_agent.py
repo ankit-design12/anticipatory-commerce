@@ -55,6 +55,83 @@ class TestStreamingNLUAndAgent(unittest.TestCase):
         self.assertEqual(st2.filters["max_price"], 2500)
         self.assertEqual(st2.filters["size"], "S")
 
+        st3 = self._parse("mujhe Urbanyx olive jacket size S paune do hazaar tak chahiye")
+        self.assertEqual(st3.filters["max_price"], 1750)
+
+    def test_typos_negation_and_indian_currency_formats(self):
+        st = self._parse("show me Lomsy navy sneekers size-7 under ₹ 4500/-")
+        self.assertEqual(st.filters["brand"], "Loomsy")
+        self.assertEqual(st.filters["colour"], "navy")
+        self.assertEqual(st.filters["category"], "sneakers")
+        self.assertEqual(st.filters["size"], "7")
+        self.assertEqual(st.filters["max_price"], 4500)
+        self.assertTrue(len(st.fuzzy_corrections) >= 2)
+
+        st_neg = self._parse("need Urbanyk jacket in olive not black size S within 2 k")
+        self.assertEqual(st_neg.filters["brand"], "Urbanyx")
+        self.assertEqual(st_neg.filters["colour"], "olive")
+        self.assertEqual(st_neg.filters["size"], "S")
+        self.assertEqual(st_neg.filters["max_price"], 2000)
+
+        st_pos = self._parse("show me Strydo's black medum joggers 1000-2000 instead of grey")
+        self.assertEqual(st_pos.filters["brand"], "Strydo")
+        self.assertEqual(st_pos.filters["colour"], "black")
+        self.assertEqual(st_pos.filters["size"], "M")
+        self.assertEqual(st_pos.filters["max_price"], 2000)
+
+        st_reset = self._parse("Loomsy navy sneakers size 7 under 4500, any brand")
+        self.assertIsNone(st_reset.filters["brand"])
+
+    def test_universal_schema_adaptation(self):
+        # Verify NLU adapts to completely unseen categories, colours, brands, and sizes
+        custom_nlu = StreamingNLU(
+            brands={"AeroPulse"},
+            categories={"boots", "accessories"},
+            colours={"teal", "gray"},
+            sizes={"42", "3XL"},
+        )
+        st = ParseState()
+        for w in "show me AeroPulse grey boot size 42 under 3000 please".split():
+            custom_nlu.feed_word(st, w)
+        self.assertEqual(st.filters["brand"], "AeroPulse")
+        self.assertEqual(st.filters["colour"], "gray")
+        self.assertEqual(st.filters["category"], "boots")
+        self.assertEqual(st.filters["size"], "42")
+        self.assertEqual(st.filters["max_price"], 3000)
+
+        st2 = ParseState()
+        for w in "AeroPulse teal accessory 3XL".split():
+            custom_nlu.feed_word(st2, w)
+        self.assertEqual(st2.filters["category"], "accessories")
+        self.assertEqual(st2.filters["colour"], "teal")
+        self.assertEqual(st2.filters["size"], "3XL")
+
+    def test_correction_prefix_prevents_premature_commit(self):
+        # Must not commit on 'make' (start of 'make that') or 'size' (post-cue of 'M size')
+        for mode in ("safe", "aggressive"):
+            for words, expected in (
+                (
+                    "Strydo jogging shoes not more than twenty five hundred size 10 UK in white make that in red need it this week".split(),
+                    "P0073",
+                ),
+                (
+                    "get me Zentrail gray joggers within 1700 rupees, M size wait, I meant black need it this week".split(),
+                    "P0841",
+                ),
+            ):
+                tools = Tools()
+                agent = Agent(tools, max_wasted_searches=1, commit_mode=mode)
+                agent.start("prefix-guard")
+                commits = []
+                for idx, w in enumerate(words, 1):
+                    out = agent.observe(w) or {}
+                    if out.get("commit"):
+                        commits.append((idx, out["commit"]))
+                final = agent.finish() or (commits[-1][1] if commits else None)
+                self.assertEqual(final, expected)
+                for _, cid in commits:
+                    self.assertEqual(cid, expected)
+
     def test_unseen_paraphrases(self):
         st = self._parse("need dark blue trainers by Strydo size nine under rs.2500 for office")
         self.assertEqual(st.filters["category"], "running shoes")

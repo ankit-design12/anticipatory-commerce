@@ -10,8 +10,8 @@ import os
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+import search as search_mod
 from nlu import ParseState, StreamingNLU, clean_token
-from search import CATALOGUE_PATH
 
 SIZELESS_CATEGORIES_DEFAULT: Set[str] = {"backpacks", "caps", "headphones", "watches", "wallets"}
 
@@ -35,9 +35,11 @@ class Agent:
         max_wasted_searches: Optional[int] = None,
         commit_mode: str = "safe",
         commit_threshold: float = 0.90,
-        catalogue_path: Path = CATALOGUE_PATH,
+        catalogue_path: Optional[Path] = None,
     ):
         self.tools = tools
+        if catalogue_path is None:
+            catalogue_path = search_mod.CATALOGUE_PATH
 
         env_waste = os.environ.get("ANTICIPATORY_MAX_WASTE")
         if max_wasted_searches is not None:
@@ -56,6 +58,7 @@ class Agent:
         brands: Set[str] = set()
         categories: Set[str] = set()
         colours: Set[str] = set()
+        sizes: Set[str] = set()
         sized_categories: Set[str] = set()
 
         with open(catalogue_path, newline="", encoding="utf-8") as fh:
@@ -63,14 +66,18 @@ class Agent:
                 brands.add(row["brand"])
                 categories.add(row["category"])
                 colours.add(row["colour"])
-                if row["size"].strip():
+                sz = row["size"].strip()
+                if sz:
+                    sizes.add(sz)
                     sized_categories.add(row["category"])
 
         self.sizeless_categories = categories - sized_categories
         if not self.sizeless_categories:
             self.sizeless_categories = set(SIZELESS_CATEGORIES_DEFAULT)
 
-        self.nlu = StreamingNLU(brands=brands, categories=categories, colours=colours)
+        self.nlu = StreamingNLU(
+            brands=brands, categories=categories, colours=colours, sizes=sizes
+        )
         self.state: Optional[ParseState] = None
 
     def start(self, request_id: str) -> None:
@@ -96,13 +103,28 @@ class Agent:
         ]
         return " ".join(toks)
 
-    def _can_search_speculatively(self) -> bool:
+    def _all_expected_slots_filled(self, active: Dict[str, object]) -> bool:
+        cat = active.get("category")
+        if cat is None:
+            return False
+        is_sizeless = cat in self.sizeless_categories
+        return (
+            active.get("colour") is not None
+            and active.get("brand") is not None
+            and active.get("max_price") is not None
+            and (is_sizeless or active.get("size") is not None)
+        )
+
+    def _can_search_speculatively(self, active: Dict[str, object]) -> bool:
         max_total = 1 + self.max_wasted_searches
         if self.searches_used >= max_total:
             return False
-        # With zero waste budget, only spend the single search once closing starts
+        # With zero waste budget, allow searching once closing begins OR once all
+        # expected slots for the category are filled and settled for >= 1 word.
         if self.max_wasted_searches == 0 and not self.state.in_closing:
-            return False
+            steps_since_update = self.word_idx - self.state.last_update_step
+            if not (self._all_expected_slots_filled(active) and steps_since_update >= 1):
+                return False
         # Reserve 1 final verification search if we haven't entered closing yet
         if self.max_wasted_searches >= 1 and not self.state.in_closing:
             if self.searches_used >= max_total - 1:
@@ -144,13 +166,15 @@ class Agent:
             ):
                 filtered.append(cand)
         self.last_hits = filtered
-        if not filtered:
+        if len(filtered) == 1:
+            self.last_searched_key = key
+        elif not filtered:
             self.last_searched_key = None
 
     def _should_trigger_search(self, active: Dict[str, object]) -> bool:
         if not active:
             return False
-        if self.state.in_correction or self.state.pending_number:
+        if self.state.in_correction or self.state.pending_number or self.state.pending_correction_prefix:
             return False
 
         key = self._filter_key(active)
@@ -209,48 +233,56 @@ class Agent:
         self.last_hits = self.tools.search(self._query_text(), filters, k=k)
         return self.last_hits
 
-    def _compute_confidence(self, active: Dict[str, object], hits: List[dict]) -> float:
-        """Rule-gated confidence score that committing hits[0] now will hold."""
-        if not hits:
-            return 0.0
+    def _compute_confidence(self, active: Dict[str, object], hits: List[dict]) -> Tuple[float, str]:
+        """Rule-gated confidence score and human-readable reason for committing hits[0]."""
+        if self.state.pending_correction_prefix:
+            return 0.12, "blocked:correction_prefix"
         if self.state.in_correction or self.state.pending_number or self.state.in_late_constraint:
-            return 0.15
+            return 0.15, "blocked:correction_or_pending"
+        if not hits:
+            return 0.0, "waiting:no_hits_yet"
 
         n_hits = len(hits)
         if n_hits > 1:
             # Ambiguous product set — unsafe to commit
-            return max(0.05, 0.55 / n_hits)
+            return max(0.05, 0.55 / n_hits), f"waiting:ambiguous({n_hits})"
 
         # n_hits == 1: unique candidate in the remote catalogue!
         # Risk comes solely from a potential upcoming mid/late correction.
-        raw_last = self.state.raw_words[-1].rstrip()
+        raw_last = self.state.raw_words[-1].rstrip() if self.state.raw_words else ""
         ends_clause = raw_last.endswith((".", "!", "?", ","))
         last_tok = self.state.tokens[-1] if self.state.tokens else ""
         in_budget_cue = last_tok in {
-            "under", "below", "within", "max", "budget", "upto", "up", "to",
-            "less", "more", "than", "not", "rs", "rupees", "inr",
+            "under", "below", "within", "max", "maximum", "budget", "upto", "up", "to",
+            "less", "more", "than", "not", "rs", "rupees", "inr", "₹", "around", "approx",
         } or (last_tok == "for" and active.get("max_price") is None)
+        in_slot_cue = last_tok in {
+            "by", "from", "in", "size", "uk", "waist", "brand", "only", "with", "ka", "ke", "ki",
+        }
         steps_since_update = self.word_idx - self.state.last_update_step
 
         if self.state.in_closing and not ends_clause:
             # Shopper has moved into occasion/recipient/politeness tail
-            return 0.99
+            return 0.99, "commit:closing_discourse"
 
         if self.commit_mode == "closing_only":
-            return 0.78
+            return 0.78, "waiting:closing_only_mode"
 
         if self.commit_mode == "aggressive":
-            if ends_clause or in_budget_cue:
-                return 0.70
+            if ends_clause or in_budget_cue or in_slot_cue:
+                return 0.70, "blocked:punctuation_or_cue"
             if steps_since_update >= 1:
-                return 0.94
-            return 0.85
+                return 0.94, "commit:aggressive_settled"
+            return 0.85, "waiting:settling"
 
         # Default "safe" mode:
-        # Never commit on punctuation breaks or mid-budget-introducer words where
+        # Never commit on punctuation breaks or mid-constraint introducer words where
         # self-corrections or new constraints commonly branch.
-        if ends_clause or in_budget_cue:
-            return 0.82
+        if ends_clause or in_budget_cue or in_slot_cue:
+            return 0.82, "blocked:punctuation_or_cue"
+
+        if self._all_expected_slots_filled(active) and steps_since_update >= 1:
+            return 0.95, "commit:all_slots_settled"
 
         cat = active.get("category")
         is_sizeless = cat in self.sizeless_categories
@@ -264,10 +296,10 @@ class Agent:
         if self.unique_since_step is not None:
             stable_for = self.word_idx - self.unique_since_step
             if stable_for >= 2 and all_cat_filled and steps_since_update >= 1:
-                return 0.93
+                return 0.93, "commit:unique_stable_cat"
             if stable_for >= 3 and steps_since_update >= 1:
-                return 0.92
-        return 0.80
+                return 0.92, "commit:unique_stable"
+        return 0.80, "waiting:settling"
 
     def observe(self, word: str) -> Optional[dict]:
         self.word_idx += 1
@@ -275,11 +307,16 @@ class Agent:
         active = self.state.active_filters()
         self._invalidate_stale_hits(active)
 
-        if self._should_trigger_search(active) and self._can_search_speculatively():
+        if self._should_trigger_search(active) and self._can_search_speculatively(active):
             self._run_search(active, k=5)
 
         # Track stability of unique hit
-        if len(self.last_hits) == 1 and not self.state.in_correction and not self.state.pending_number:
+        if (
+            len(self.last_hits) == 1
+            and not self.state.in_correction
+            and not self.state.pending_number
+            and not self.state.pending_correction_prefix
+        ):
             cid = self.last_hits[0]["product_id"]
             if cid != self.unique_candidate_id:
                 self.unique_candidate_id = cid
@@ -288,12 +325,15 @@ class Agent:
             self.unique_candidate_id = None
             self.unique_since_step = None
 
-        conf = self._compute_confidence(active, self.last_hits)
+        conf, reason = self._compute_confidence(active, self.last_hits)
 
         out: Dict[str, object] = {
             "filters": dict(self.state.filters),
             "confidence": round(conf, 3),
+            "reason": reason,
         }
+        if self.state.fuzzy_corrections:
+            out["fuzzy"] = list(self.state.fuzzy_corrections)
 
         if (
             self.committed_id is None
