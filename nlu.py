@@ -98,6 +98,7 @@ CATEGORY_SYNONYMS: Dict[str, str] = {
     # hoodies
     "hoodies": "hoodies",
     "hoodie": "hoodies",
+    "hoody": "hoodies",
     "hooded sweatshirt": "hoodies",
     "hooded sweatshirts": "hoodies",
     "sweatshirt": "hoodies",
@@ -133,6 +134,7 @@ CATEGORY_SYNONYMS: Dict[str, str] = {
     "daypack": "backpacks",
     "school bag": "backpacks",
     "laptop bag": "backpacks",
+    "pithu bag": "backpacks",
     # caps
     "caps": "caps",
     "cap": "caps",
@@ -146,7 +148,10 @@ CATEGORY_SYNONYMS: Dict[str, str] = {
     "headset": "headphones",
     "headsets": "headphones",
     "earphones": "headphones",
+    "earphone": "headphones",
     "earbuds": "headphones",
+    "earbud": "headphones",
+    "neckband": "headphones",
     # watches
     "watches": "watches",
     "watch": "watches",
@@ -276,7 +281,7 @@ UNIT_WORDS: Dict[str, float] = {
     "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
     "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
     "ek": 1, "do": 2, "teen": 3, "char": 4, "chaar": 4, "paanch": 5, "panch": 5,
-    "chhe": 6, "che": 6, "saat": 7, "sat": 7, "aath": 8, "ath": 8,
+    "chhe": 6, "che": 6, "chhah": 6, "saat": 7, "sat": 7, "aath": 8, "ath": 8,
     "nau": 9, "das": 10, "gyarah": 11, "barah": 12, "terah": 13,
     "chaudah": 14, "pandrah": 15, "solah": 16, "satrah": 17, "atharah": 18,
     "unnees": 19, "bees": 20, "pachees": 25, "pachis": 25,
@@ -291,7 +296,7 @@ TENS_WORDS: Dict[str, int] = {
 
 SCALE_WORDS: Dict[str, int] = {
     "hundred": 100, "sau": 100, "so": 100,
-    "thousand": 1000, "hazaar": 1000, "hazar": 1000,
+    "thousand": 1000, "hazaar": 1000, "hazar": 1000, "k": 1000,
 }
 
 FRACTION_PREFIXES: Dict[str, float] = {
@@ -300,6 +305,7 @@ FRACTION_PREFIXES: Dict[str, float] = {
     "saadhe": 0.5, # +0.5 before unit
     "sadhe": 0.5,
     "sawa": 0.25,
+    "paune": -0.25,
 }
 
 SHOE_NUMERIC_SIZES: Set[str] = {"6", "7", "8", "9", "10", "11"}
@@ -310,18 +316,32 @@ SIZE_PRE_CUES = {"size", "uk", "waist"}
 SIZE_POST_CUES = {"uk", "waist", "size", "number"}
 
 BUDGET_PRE_CUES = {
-    "under", "below", "within", "max", "budget", "upto", "rs", "rupees", "inr",
+    "under", "below", "within", "max", "maximum", "maxm", "budget", "upto",
+    "underneath", "around", "approx", "approximately", "rs", "rupees", "inr", "₹",
 }
 BUDGET_PRE_PHRASES = {
     ("less", "than"),
+    ("lesser", "than"),
     ("not", "more", "than"),
     ("no", "more", "than"),
     ("up", "to"),
     ("at", "most"),
     ("max", "of"),
+    ("budget", "of"),
 }
-BUDGET_POST_CUES = {"tak", "rupees", "rs"}
+BUDGET_POST_CUES = {"tak", "rupees", "rs", "inr"}
 BUDGET_POST_PHRASES = {("ke", "andar"), ("se", "kam"), ("se", "neeche")}
+
+NEGATION_WORDS = {"excluding", "without", "except"}
+NEGATION_PHRASES = {("instead", "of"), ("rather", "than"), ("other", "than")}
+
+SLOT_RESET_PHRASES: Dict[Tuple[str, ...], str] = {
+    ("any", "colour"): "colour",
+    ("any", "color"): "colour",
+    ("any", "brand"): "brand",
+    ("any", "size"): "size",
+    ("no", "budget"): "max_price",
+}
 
 CORRECTION_SINGLE = {
     "oops", "sorry", "actually", "wait", "nahi", "nah", "nope", "matlab", "rather",
@@ -337,6 +357,10 @@ CORRECTION_PHRASES = {
     ("or", "rather"),
     ("scratch", "that"),
     ("wait", "no"),
+}
+CORRECTION_PREFIX_STARTERS = {
+    "make", "change", "scratch", "i", "or", "one", "oh", "has", "ek", "aur",
+    "any", "instead", "rather", "other",
 }
 
 LATE_CONSTRAINT_PHRASES = {
@@ -360,24 +384,101 @@ CLOSING_PREFIXES: List[Tuple[str, ...]] = [
     ("for", "work"),
     ("for", "college"),
     ("for", "gym"),
+    ("for", "gifting"),
+    ("for", "running"),
+    ("for", "daily"),
+    ("for", "party"),
+    ("in", "stock"),
     ("as",),
     ("need",),
     ("nothing",),
     ("please",),
     ("thanks",),
     ("thank",),
+    ("available",),
     ("chahiye",),
     ("milega",),
     ("dikhao", "na"),
     ("hai", "kya"),
+    ("batao",),
 ]
+
+FUZZY_SKIP_WORDS = {
+    "about", "around", "approx", "budget", "casual", "formal", "looking", "please",
+    "thanks", "within", "nothing", "flashy", "medium", "breathable", "cotton",
+    "sleeve", "sleeves", "without", "excluding", "except", "available", "office",
+    "college", "wedding", "gifting", "running", "walking", "number", "rupees",
+    "hundred", "thousand", "hazaar", "saadhe", "pandrah", "pachees", "chaudah",
+    "actually", "rather", "change", "scratch", "chahiye", "milega", "dikhao",
+    "bhaiya", "aapke", "number", "simple", "colour", "color", "prefer", "needed",
+}
 
 
 def clean_token(raw: str) -> str:
     """Normalize a surface word for matching while preserving currency/k-suffix/decimals."""
-    s = raw.strip().lower()
+    s = raw.strip().lower().replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
+    if s.endswith("/-"):
+        s = s[:-2]
     s = s.strip(",.!?;:\"'()[]{}")
+    if s.endswith("/-"):
+        s = s[:-2]
+    if s.endswith("'s") and len(s) > 3:
+        s = s[:-2]
     return s
+
+
+KNOWN_HYPHEN_TOKENS = {
+    k for d in (CATEGORY_SYNONYMS, COLOUR_SYNONYMS, SIZE_SYNONYMS) for k in d if "-" in k
+}
+
+
+def _expand_compound_token(tok: str, known_hyphen: Optional[Set[str]] = None) -> List[str]:
+    """Split attached size/UK or unknown hyphenated tokens into clean sub-tokens."""
+    if not tok:
+        return []
+    m = re.fullmatch(r"(size|uk|waist)-?(\d+|xs|s|m|l|xl|xxl|2xl)", tok)
+    if m and tok not in SIZE_SYNONYMS:
+        return [m.group(1), m.group(2)]
+    m = re.fullmatch(r"(\d+|xs|s|m|l|xl|xxl|2xl)-?(uk|size)", tok)
+    if m and tok not in SIZE_SYNONYMS:
+        return [m.group(1), m.group(2)]
+    skip = known_hyphen if known_hyphen is not None else KNOWN_HYPHEN_TOKENS
+    if "-" in tok and tok not in skip:
+        # Preserve numeric ranges like 1000-2000 for parse_number_phrase
+        if not re.fullmatch(r"(?:rs\.?|inr|₹|\$)?[\d,]+-(?:rs\.?|inr|₹|\$)?[\d,]+", tok):
+            parts = [p for p in tok.split("-") if p]
+            if len(parts) > 1:
+                return parts
+    return [tok]
+
+
+def _damerau_ed1(a: str, b: str) -> bool:
+    """True iff strings a and b are within Damerau-Levenshtein distance 1 (and distinct)."""
+    if abs(len(a) - len(b)) > 1 or a == b:
+        return False
+    if len(a) == len(b):
+        diffs = [idx for idx in range(len(a)) if a[idx] != b[idx]]
+        if len(diffs) == 1:
+            return True
+        return (
+            len(diffs) == 2
+            and diffs[1] == diffs[0] + 1
+            and a[diffs[0]] == b[diffs[1]]
+            and a[diffs[1]] == b[diffs[0]]
+        )
+    if len(a) > len(b):
+        a, b = b, a
+    i = j = diff = 0
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        else:
+            diff += 1
+            j += 1
+            if diff > 1:
+                return False
+    return True
 
 
 def parse_number_phrase(tokens: List[str], start: int) -> Optional[Tuple[int, int]]:
@@ -396,7 +497,15 @@ def parse_number_phrase(tokens: List[str], start: int) -> Optional[Tuple[int, in
         return None
     tok = tokens[start]
 
-    # Currency-prefixed or plain digits / 'k' shorthand
+    # Currency-prefixed or plain digits / 'k' shorthand / price ranges
+    m_range = re.fullmatch(
+        r"(?:rs\.?|inr|₹|\$)?([\d,]+)-(?:rs\.?|inr|₹|\$)?([\d,]+)", tok
+    )
+    if m_range:
+        hi = int(m_range.group(2).replace(",", ""))
+        if hi >= 100:
+            return hi, start + 1
+
     stripped = re.sub(r"^(?:rs\.?|inr|₹|\$)", "", tok).replace(",", "")
     m_k = re.fullmatch(r"(\d+(?:\.\d+)?)k", stripped)
     if m_k:
@@ -431,7 +540,7 @@ def parse_number_phrase(tokens: List[str], start: int) -> Optional[Tuple[int, in
         return None
 
     # Check "saadhe <unit> <scale>" e.g. "saadhe teen hazaar" -> 3.5 * 1000
-    if tok in ("saadhe", "sadhe", "sawa"):
+    if tok in ("saadhe", "sadhe", "sawa", "paune"):
         add = FRACTION_PREFIXES[tok]
         if idx + 1 < n and tokens[idx + 1] in UNIT_WORDS:
             base = UNIT_WORDS[tokens[idx + 1]] + add
@@ -495,36 +604,144 @@ class ParseState:
     in_late_constraint: bool = False
     in_closing: bool = False
     pending_number: bool = False
+    pending_correction_prefix: bool = False
     last_update_step: int = 0
+    fuzzy_corrections: List[str] = field(default_factory=list)
 
     def active_filters(self) -> Dict[str, object]:
         return {k: v for k, v in self.filters.items() if v is not None}
 
 
-class StreamingNLU:
-    """Incremental parser over word streams, grounded in catalogue brands & categories."""
+def _singularize_phrase(phrase: str) -> Optional[str]:
+    """Generate a basic singular form for plural catalogue category names."""
+    words = phrase.split()
+    if not words:
+        return None
+    last = words[-1]
+    if len(last) <= 3:
+        return None
+    if last.endswith("ies") and len(last) > 4:
+        sing = last[:-3] + "y"
+    elif last.endswith(("ses", "xes", "zes", "ches", "shes")) and len(last) > 4:
+        sing = last[:-2]
+    elif last.endswith("s") and not last.endswith("ss"):
+        sing = last[:-1]
+    else:
+        return None
+    return " ".join(words[:-1] + [sing])
 
-    def __init__(self, brands: Set[str], categories: Set[str], colours: Set[str]):
+
+class StreamingNLU:
+    """Incremental parser over word streams, grounded in the active catalogue schema."""
+
+    def __init__(
+        self,
+        brands: Set[str],
+        categories: Set[str],
+        colours: Set[str],
+        sizes: Optional[Set[str]] = None,
+    ):
         self.brand_map: Dict[str, str] = {b.lower(): b for b in brands if b}
-        self.categories = {c.lower(): c for c in categories if c}
-        self.colours = {c.lower(): c for c in colours if c}
+        self.categories: Dict[str, str] = {c.lower(): c for c in categories if c}
+        self.colours: Dict[str, str] = {c.lower(): c for c in colours if c}
+
+        if sizes is not None:
+            cleaned_sizes = {s.strip() for s in sizes if s and s.strip()}
+            self.size_map: Dict[str, str] = {s.lower(): s for s in cleaned_sizes}
+            self.numeric_sizes: Set[str] = {s for s in cleaned_sizes if s.isdigit()}
+        else:
+            self.size_map = {}
+            self.numeric_sizes = set(ALL_NUMERIC_SIZES)
+
+        def _resolve_cat(canonical: str) -> Optional[str]:
+            low = canonical.lower()
+            if not self.categories:
+                return canonical
+            for cand in (low, low.replace("-", " "), low.replace(" ", ""), low.replace(" ", "-")):
+                if cand in self.categories:
+                    return self.categories[cand]
+            return None
+
+        def _resolve_col(canonical: str) -> Optional[str]:
+            low = canonical.lower()
+            if not self.colours:
+                return canonical
+            alts = [low]
+            if low == "grey":
+                alts.append("gray")
+            elif low == "gray":
+                alts.append("grey")
+            for cand in alts:
+                if cand in self.colours:
+                    return self.colours[cand]
+            return None
 
         # Combined phrase tables mapped to (slot_name, canonical_value)
         self.phrase_table: Dict[Tuple[str, ...], Tuple[str, str]] = {}
         for k, v in CATEGORY_SYNONYMS.items():
-            self.phrase_table[tuple(k.split())] = ("category", v)
-        for c in self.categories:
-            self.phrase_table.setdefault(tuple(c.split()), ("category", c))
+            resolved = _resolve_cat(v)
+            if resolved is not None:
+                self.phrase_table[tuple(k.split())] = ("category", resolved)
+        for c_low, c_orig in self.categories.items():
+            self.phrase_table.setdefault(tuple(c_low.split()), ("category", c_orig))
+            sing = _singularize_phrase(c_low)
+            if sing:
+                self.phrase_table.setdefault(tuple(sing.split()), ("category", c_orig))
+
         for k, v in COLOUR_SYNONYMS.items():
-            self.phrase_table[tuple(k.split())] = ("colour", v)
-        for c in self.colours:
-            self.phrase_table.setdefault(tuple(c.split()), ("colour", c))
+            resolved = _resolve_col(v)
+            if resolved is not None:
+                self.phrase_table[tuple(k.split())] = ("colour", resolved)
+        for c_low, c_orig in self.colours.items():
+            self.phrase_table.setdefault(tuple(c_low.split()), ("colour", c_orig))
+
         for k, v in SIZE_SYNONYMS.items():
-            self.phrase_table[tuple(k.split())] = ("size", v)
+            if not self.size_map:
+                self.phrase_table[tuple(k.split())] = ("size", v)
+            elif v.lower() in self.size_map:
+                self.phrase_table[tuple(k.split())] = ("size", self.size_map[v.lower()])
+        for s_low, s_orig in self.size_map.items():
+            if not s_low.isdigit():
+                self.phrase_table.setdefault(tuple(s_low.split()), ("size", s_orig))
+
         for b_low, b_orig in self.brand_map.items():
             self.phrase_table[tuple(b_low.split())] = ("brand", b_orig)
 
-        self.max_phrase_len = max(len(k) for k in self.phrase_table)
+        self.known_hyphen_tokens: Set[str] = set(KNOWN_HYPHEN_TOKENS) | {
+            seg[0] for seg in self.phrase_table if len(seg) == 1 and "-" in seg[0]
+        }
+        self.max_phrase_len = max((len(k) for k in self.phrase_table), default=1)
+        # Single-word fuzzy vocabulary (brands >= 5 chars, other terms >= 6 chars)
+        self._fuzzy_vocab: Dict[str, Tuple[str, str]] = {}
+        for seg, target in self.phrase_table.items():
+            if len(seg) == 1:
+                w = seg[0]
+                if (target[0] == "brand" and len(w) >= 5) or len(w) >= 6:
+                    self._fuzzy_vocab[w] = target
+
+    def _fuzzy_match(self, token: str) -> Optional[Tuple[str, str]]:
+        if (
+            not token.isalpha()
+            or len(token) < 5
+            or token in FUZZY_SKIP_WORDS
+            or token in UNIT_WORDS
+            or token in TENS_WORDS
+            or token in SCALE_WORDS
+            or token in BUDGET_PRE_CUES
+            or token in BUDGET_POST_CUES
+            or token in CORRECTION_SINGLE
+        ):
+            return None
+        matches: List[Tuple[str, Tuple[str, str]]] = []
+        for cand, target in self._fuzzy_vocab.items():
+            if target[0] != "brand" and len(cand) < 6:
+                continue
+            if _damerau_ed1(token, cand):
+                matches.append((cand, target))
+        distinct_targets = {t for _, t in matches}
+        if len(distinct_targets) == 1:
+            return matches[0][1]
+        return None
 
     def feed_word(self, state: ParseState, raw_word: str) -> ParseState:
         """Append one word and recompute the full incremental parse cleanly."""
@@ -535,8 +752,20 @@ class StreamingNLU:
         return state
 
     def _reparse(self, state: ParseState) -> None:
-        toks = state.tokens
-        raws = state.raw_words
+        toks: List[str] = []
+        raws: List[str] = []
+        raw_step: List[int] = []
+        for raw_idx, (raw_w, base_t) in enumerate(zip(state.raw_words, state.tokens), 1):
+            expanded = _expand_compound_token(base_t, self.known_hyphen_tokens)
+            if not expanded:
+                toks.append("")
+                raws.append(raw_w)
+                raw_step.append(raw_idx)
+            else:
+                for idx_e, sub in enumerate(expanded):
+                    toks.append(sub)
+                    raws.append(raw_w if idx_e == 0 else sub)
+                    raw_step.append(raw_idx)
         n = len(toks)
 
         filters: Dict[str, Optional[object]] = {
@@ -550,7 +779,10 @@ class StreamingNLU:
         in_late_constraint = False
         in_closing = False
         pending_number = False
+        pending_correction_prefix = False
+        negate_next_attr = False
         last_step = 0
+        fuzzy_hits: List[str] = []
 
         i = 0
         while i < n:
@@ -573,6 +805,7 @@ class StreamingNLU:
                 if i + L <= n and tuple(toks[i : i + L]) in CORRECTION_PHRASES:
                     in_correction = True
                     in_closing = False
+                    negate_next_attr = False
                     i += L
                     corr_hit = True
                     break
@@ -582,6 +815,7 @@ class StreamingNLU:
             if t in CORRECTION_SINGLE:
                 in_correction = True
                 in_closing = False
+                negate_next_attr = False
                 i += 1
                 continue
 
@@ -593,25 +827,83 @@ class StreamingNLU:
                     i += 1
                     continue
 
+            if t == "not":
+                is_not_more = i + 2 < n and toks[i + 1] == "more" and toks[i + 2] == "than"
+                if not is_not_more:
+                    in_correction = True
+                    in_closing = False
+                    negate_next_attr = True
+                    i += 1
+                    continue
+
+            if t in NEGATION_WORDS:
+                in_correction = True
+                in_closing = False
+                negate_next_attr = True
+                i += 1
+                continue
+
+            if i + 1 < n and tuple(toks[i : i + 2]) in NEGATION_PHRASES:
+                in_correction = True
+                in_closing = False
+                negate_next_attr = True
+                i += 2
+                continue
+
+            if i + 1 < n and tuple(toks[i : i + 2]) in SLOT_RESET_PHRASES:
+                reset_slot = SLOT_RESET_PHRASES[tuple(toks[i : i + 2])]
+                filters[reset_slot] = None
+                last_step = raw_step[i + 1]
+                in_correction = False
+                i += 2
+                continue
+
             for lp in LATE_CONSTRAINT_PHRASES:
                 L = len(lp)
                 if i + L <= n and tuple(toks[i : i + L]) == lp:
                     in_late_constraint = True
                     break
 
+            # Flag if trailing word can begin a multi-word correction/late-constraint phrase
+            if i == n - 1 and t in CORRECTION_PREFIX_STARTERS and any(filters.values()):
+                pending_correction_prefix = True
+
             matched_phrase = False
             for L in range(min(self.max_phrase_len, n - i), 0, -1):
                 seg = tuple(toks[i : i + L])
                 if seg in self.phrase_table:
                     slot, val = self.phrase_table[seg]
-                    filters[slot] = val
-                    last_step = i + L
-                    in_correction = False
-                    in_late_constraint = False
+                    if negate_next_attr:
+                        negate_next_attr = False
+                    else:
+                        filters[slot] = val
+                        last_step = raw_step[i + L - 1]
+                        if (
+                            slot == "size"
+                            and i + L < n
+                            and toks[i + L] in SIZE_POST_CUES
+                        ):
+                            last_step = raw_step[i + L]
+                        in_correction = False
+                        in_late_constraint = False
                     i += L
                     matched_phrase = True
                     break
             if matched_phrase:
+                continue
+
+            fuzzy_res = self._fuzzy_match(t)
+            if fuzzy_res is not None:
+                slot, val = fuzzy_res
+                if negate_next_attr:
+                    negate_next_attr = False
+                else:
+                    filters[slot] = val
+                    last_step = raw_step[i]
+                    in_correction = False
+                    in_late_constraint = False
+                    fuzzy_hits.append(f"{t}->{val}")
+                i += 1
                 continue
 
             num_res = parse_number_phrase(toks, i)
@@ -623,8 +915,8 @@ class StreamingNLU:
                 nxt1 = toks[end_i] if end_i < n else ""
                 nxt2 = tuple(toks[end_i : end_i + 2]) if end_i + 2 <= n else ()
 
-                has_currency = bool(re.match(r"^(?:rs\.?|inr|₹|\$)", raws[i].lstrip().lower())) or prev1 in {"rs", "rupees", "inr"}
-                has_k = bool(re.fullmatch(r"\d+(?:\.\d+)?k", toks[i].lstrip("₹$").replace(",", "")))
+                has_currency = bool(re.match(r"^(?:rs\.?|inr|₹|\$)", raws[i].lstrip().lower())) or prev1 in {"rs", "rupees", "inr", "₹"}
+                has_k = bool(re.fullmatch(r"\d+(?:\.\d+)?k", toks[i].lstrip("₹$").replace(",", ""))) or nxt1 == "k"
                 has_budget_pre = (
                     prev1 in BUDGET_PRE_CUES
                     or prev2 in BUDGET_PRE_PHRASES
@@ -637,28 +929,36 @@ class StreamingNLU:
                 has_size_post = nxt1 in SIZE_POST_CUES
 
                 sval = str(val)
-                if (has_size_pre or has_size_post) and sval in ALL_NUMERIC_SIZES and not has_budget_pre:
+                if negate_next_attr:
+                    negate_next_attr = False
+                elif (has_size_pre or has_size_post) and sval in self.numeric_sizes and not has_budget_pre:
                     filters["size"] = sval
-                    last_step = end_i
+                    last_step = raw_step[end_i] if has_size_post else raw_step[end_i - 1]
                     in_correction = False
                     in_late_constraint = False
                 elif has_budget_pre or has_budget_post or val >= 100:
                     filters["max_price"] = val
-                    last_step = end_i
+                    if nxt2 in BUDGET_POST_PHRASES:
+                        last_step = raw_step[end_i + 1]
+                    elif nxt1 in BUDGET_POST_CUES:
+                        last_step = raw_step[end_i]
+                    else:
+                        last_step = raw_step[end_i - 1]
                     in_correction = False
                     in_late_constraint = False
-                elif sval in ALL_NUMERIC_SIZES:
+                elif sval in self.numeric_sizes:
                     if end_i == n and not toks[i].isdigit():
                         pending_number = True
                     else:
                         filters["size"] = sval
-                        last_step = end_i
+                        last_step = raw_step[end_i - 1]
                         in_correction = False
                         in_late_constraint = False
 
                 i = end_i
                 continue
 
+            negate_next_attr = False
             i += 1
 
         state.filters = filters
@@ -666,4 +966,6 @@ class StreamingNLU:
         state.in_late_constraint = in_late_constraint
         state.in_closing = in_closing
         state.pending_number = pending_number
+        state.pending_correction_prefix = pending_correction_prefix
         state.last_update_step = last_step
+        state.fuzzy_corrections = fuzzy_hits
