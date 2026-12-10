@@ -53,7 +53,7 @@
       <div class="sub">Predicts shopping filters word-by-word, guards against corrections, and commits early with 0 wrong commits.</div>
     </div>
     <div class="metrics">
-      <div class="pill">Score <b>43.5</b> <span class="label">(base 20.0)</span></div>
+      <div class="pill">Score <b>43.8</b> <span class="label">(base 20.0)</span></div>
       <div class="pill">Accuracy <b>100%</b> <span class="label">(base 52.7%)</span></div>
       <div class="pill">Wrong Commits <b>0</b></div>
       <div class="pill">Wasted Searches <b>0.00</b></div>
@@ -84,6 +84,7 @@
           <span id="confText" class="label">0.00 | Searches: 0</span>
         </div>
         <div class="bar-bg"><div class="bar-fill" id="confBar"></div></div>
+        <div class="label" id="guardText" style="margin-top:8px;">Decision Gate: idle</div>
       </div>
     </div>
 
@@ -100,6 +101,21 @@
         <div class="label" id="baseMeta"></div>
       </div>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between; margin-bottom:10px;">
+      <div>
+        <b>Batch Evaluation (.jsonl)</b>
+        <span class="label" style="margin-left:8px;">Upload or paste a JSONL file to run evaluate.py metrics in the browser</span>
+      </div>
+      <div class="row">
+        <input type="file" id="jsonlFile" accept=".jsonl,.txt" style="font-size:12px;" onchange="loadJsonlFile(this)" />
+        <button class="primary" onclick="runBatchEval()">Run Batch Eval</button>
+      </div>
+    </div>
+    <textarea id="jsonlInput" rows="3" placeholder='Paste JSONL rows here (e.g. {"id":"req-1","words":[...],"target":"P0086"})' style="width:100%; background:#0d1428; border:1px solid var(--border); border-radius:8px; padding:10px; color:var(--text); font-family:monospace; font-size:12px;"></textarea>
+    <div id="batchSummary" class="label" style="margin-top:10px;"></div>
   </div>
 </div>
 
@@ -158,8 +174,8 @@ async function runStream(instant = false) {
         document.getElementById('agentBox').classList.add('won');
         document.getElementById('agentTitle').textContent = `${a.final_product.product_id}: ${a.final_product.title} (₹${a.final_product.price}, size ${a.final_product.size || 'Free'})`;
         document.getElementById('agentMeta').textContent = a.committed_step
-          ? `Committed at word ${a.committed_step}/${data.words.length} (${a.early_words} words early!) | Searches: ${a.searches}`
-          : `Verified at finish() | Searches: ${a.searches}`;
+          ? `Committed at word ${a.committed_step}/${data.words.length} (${a.early_words} words early!) | Searches: ${a.searches} | Avg ${a.avg_latency_ms} ms/w`
+          : `Verified at finish() | Searches: ${a.searches} | Avg ${a.avg_latency_ms} ms/w`;
       }
       document.getElementById('baseTitle').textContent = b.final_product
         ? `${b.final_product.product_id}: ${b.final_product.title} (₹${b.final_product.price}, size ${b.final_product.size || 'Free'})`
@@ -169,12 +185,15 @@ async function runStream(instant = false) {
     }
     const s = data.steps[idx++];
     const span = document.createElement('span');
-    span.className = 'tok' + (s.commit ? ' commit' : (s.in_correction ? ' corr' : ''));
+    const isGuard = s.in_correction || s.pending_prefix;
+    span.className = 'tok' + (s.commit ? ' commit' : (isGuard ? ' corr' : ''));
     span.textContent = s.word + (s.commit ? ' ✓ COMMIT' : '');
     streamEl.appendChild(span);
     renderSlots(s.filters);
     document.getElementById('confBar').style.width = Math.round(s.confidence * 100) + '%';
-    document.getElementById('confText').textContent = `${s.confidence.toFixed(2)} | Searches: ${s.searches_so_far}` + (s.in_correction ? ' | Correction detected' : (s.in_closing ? ' | Closing cue' : ''));
+    document.getElementById('confText').textContent = `${s.confidence.toFixed(2)} | Searches: ${s.searches_so_far} | ${s.latency_ms} ms`;
+    const fuzzyInfo = s.fuzzy && s.fuzzy.length ? ` | Fuzzy STT recovery: ${s.fuzzy.join(', ')}` : '';
+    document.getElementById('guardText').textContent = `Decision Gate: ${s.reason || 'observing'}${fuzzyInfo}`;
     if (s.commit_product) {
       document.getElementById('agentBox').classList.add('won');
       document.getElementById('agentTitle').textContent = `EARLY COMMIT → ${s.commit_product.product_id}: ${s.commit_product.title}`;
@@ -222,6 +241,37 @@ function toggleMic() {
 
 loadPresets();
 renderSlots({});
+
+function loadJsonlFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    document.getElementById('jsonlInput').value = e.target.result || '';
+    runBatchEval();
+  };
+  reader.readAsText(file);
+}
+
+async function runBatchEval() {
+  const jsonl = document.getElementById('jsonlInput').value.trim();
+  const maxWaste = Number(document.getElementById('waste').value);
+  const outEl = document.getElementById('batchSummary');
+  if (!jsonl) { outEl.textContent = 'Paste or upload a .jsonl file first.'; return; }
+  outEl.textContent = 'Running evaluation...';
+  const res = await fetch('/api/eval_batch', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({jsonl, max_waste: maxWaste})
+  });
+  const data = await res.json();
+  if (data.error) { outEl.textContent = data.error; return; }
+  const s = data.summary, b = data.baseline;
+  outEl.innerHTML = `<b style="color:var(--green);">Agent Score: ${s.score.toFixed(1)}</b> (Baseline ${b.score.toFixed(1)}) · ` +
+    `Accuracy: <b>${(s.accuracy * 100).toFixed(1)}%</b> (Base ${(b.accuracy * 100).toFixed(1)}%) · ` +
+    `Wrong Commits: <b>${s.wrong_commits}</b> · Earliness: <b>${(s.early_share * 100).toFixed(1)}%</b> · ` +
+    `Searches: <b>${s.searches.toFixed(2)}</b> · Total Time: <b>${data.wall_ms} ms</b> (${data.mean_word_ms} ms/word)`;
+}
 </script>
 </body>
 </html>

@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agent import Agent
-from evaluate import BaselineAgent, Tools
+from evaluate import BaselineAgent, Tools, run as eval_run, summarise as eval_summarise
 from search import load_catalogue
 
 HERE = Path(__file__).resolve().parent
@@ -45,14 +45,25 @@ PRESETS = [
         "text": "mujhe like kaala Urbanyx jacket budget saadhe teen hazaar, M size milega?",
     },
     {
-        "label": "Late Correction Trap Avoided",
+        "label": "Correction Prefix Guard",
         "tag": "correction",
-        "text": "I need Pacevo navy tshirt medium, below eight hundred. no, change that to large",
+        "text": "Strydo jogging shoes not more than twenty five hundred size 10 UK in white make that in red need it this week",
+    },
+    {
+        "label": "Typos & Currency",
+        "tag": "typo",
+        "text": "hi, I want Lomsy navy sneekers size-7 under ₹ 4500/- if you have it",
+    },
+    {
+        "label": "Negation Handling",
+        "tag": "negation",
+        "text": "need Zentrail trackpants in black, not grey, size M within 2 k for the gym",
     },
 ]
 
 
 def simulate_stream(text: str, max_waste: int = 0) -> dict:
+    import time
     words = text.strip().split()
     tools = Tools()
     agent = Agent(tools, max_wasted_searches=max_waste)
@@ -65,8 +76,11 @@ def simulate_stream(text: str, max_waste: int = 0) -> dict:
     steps = []
     committed_step = None
     committed_id = None
+    latencies_ms = []
     for idx, word in enumerate(words, 1):
+        t0 = time.perf_counter()
         out = agent.observe(word) or {}
+        latencies_ms.append((time.perf_counter() - t0) * 1000.0)
         baseline.observe(word)
         commit_id = out.get("commit")
         if commit_id and committed_id is None:
@@ -78,16 +92,21 @@ def simulate_stream(text: str, max_waste: int = 0) -> dict:
                 "word": word,
                 "filters": out.get("filters", {}),
                 "confidence": out.get("confidence", 0.0),
+                "reason": out.get("reason", ""),
+                "fuzzy": out.get("fuzzy", []),
                 "commit": commit_id,
                 "commit_product": CATALOGUE_BY_ID.get(commit_id) if commit_id else None,
                 "searches_so_far": tools.searches,
                 "in_correction": agent.state.in_correction,
                 "in_closing": agent.state.in_closing,
+                "pending_prefix": agent.state.pending_correction_prefix,
+                "latency_ms": round(latencies_ms[-1], 3),
             }
         )
 
     final_id = agent.finish() or committed_id
     base_final = baseline.finish()
+    avg_lat = round(sum(latencies_ms) / len(latencies_ms), 3) if latencies_ms else 0.0
     return {
         "words": words,
         "steps": steps,
@@ -98,6 +117,7 @@ def simulate_stream(text: str, max_waste: int = 0) -> dict:
             "early_words": (len(words) - committed_step) if committed_step else 0,
             "searches": tools.searches,
             "wasted": max(0, tools.searches - 1),
+            "avg_latency_ms": avg_lat,
         },
         "baseline": {
             "final_id": base_final,
@@ -140,6 +160,42 @@ class DemoHandler(BaseHTTPRequestHandler):
             text = str(body.get("text", ""))
             max_waste = int(body.get("max_waste", 0))
             self._send_json(simulate_stream(text, max_waste=max_waste))
+            return
+        if self.path == "/api/eval_batch":
+            import os
+            import time
+            length = int(self.headers.get("Content-Length", "0"))
+            body = json.loads(self.rfile.read(length) or b"{}")
+            raw_jsonl = str(body.get("jsonl", ""))
+            max_waste = int(body.get("max_waste", 0))
+            requests = [json.loads(line) for line in raw_jsonl.splitlines() if line.strip()]
+            if not requests:
+                self._send_json({"error": "No valid JSONL request rows provided."}, status=400)
+                return
+            os.environ["ANTICIPATORY_MAX_WASTE"] = str(max_waste)
+            t0 = time.perf_counter()
+            res, per_word = eval_run(Agent, requests)
+            wall_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            base_res, _ = eval_run(BaselineAgent, requests)
+            self._send_json({
+                "summary": eval_summarise(res),
+                "baseline": eval_summarise(base_res),
+                "wall_ms": wall_ms,
+                "mean_word_ms": round((sum(per_word) / len(per_word)) * 1000.0, 3) if per_word else 0.0,
+                "rows": [
+                    {
+                        "id": r["id"],
+                        "target": r["target"],
+                        "final": r["final"],
+                        "correct": r["correct"],
+                        "wrong_commits": r["wrong_commits"],
+                        "early_words": r["early_words"],
+                        "searches": r["searches"],
+                        "score": round(r["score"] * 100.0, 1),
+                    }
+                    for r in res[:50]
+                ],
+            })
             return
         self.send_error(404)
 
